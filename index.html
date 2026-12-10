@@ -1,0 +1,475 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SIMCARD MANAGEMENT</title>
+
+  <script src="https://unpkg.com/html5-qrcode@2.3.8"></script>
+
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: Arial, sans-serif;
+      background: #f2f5f9;
+      margin: 0;
+      padding: 16px;
+      color: #1d2939;
+    }
+
+    .container {
+      max-width: 600px;
+      margin: auto;
+    }
+
+    .card {
+      background: white;
+      padding: 18px;
+      border-radius: 12px;
+      margin-bottom: 14px;
+      box-shadow: 0 2px 8px #00000010;
+    }
+
+    h2 { color: #123b65; margin-top: 0; }
+    h3 { margin-top: 0; }
+
+    label {
+      display: block;
+      font-weight: bold;
+      margin: 12px 0 6px;
+    }
+
+    input, select {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      font-size: 15px;
+      background: white;
+    }
+
+    button {
+      width: 100%;
+      border: 0;
+      border-radius: 7px;
+      padding: 14px;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+      margin-top: 8px;
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: not-allowed;
+    }
+
+    .primary { background: #145da0; color: white; }
+    .save { background: #16834a; color: white; }
+    .secondary { background: #e5edf5; color: #123b65; }
+
+    #reader {
+      width: 100%;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+
+    .stats {
+      display: flex;
+      justify-content: space-around;
+      text-align: center;
+      gap: 8px;
+    }
+
+    .number {
+      font-size: 26px;
+      font-weight: bold;
+    }
+
+    .small {
+      color: #667085;
+      font-size: 12px;
+    }
+
+    #scanList {
+      max-height: 230px;
+      overflow-y: auto;
+      margin-top: 12px;
+    }
+
+    .item {
+      padding: 9px 0;
+      border-bottom: 1px solid #eee;
+      font-size: 13px;
+      overflow-wrap: anywhere;
+    }
+
+    #message {
+      margin-top: 12px;
+      white-space: pre-wrap;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .success { color: #16834a; }
+    .error { color: #c0392b; }
+    .info { color: #145da0; }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <div class="card">
+    <h2>SIMCARD MANAGEMENT</h2>
+    <div class="small">Form kegiatan dan pemindaian SIMCARD</div>
+
+    <label>Jenis Kegiatan</label>
+    <input id="kegiatan"
+      placeholder="Contoh: PENERIMAAN SIMCARD">
+
+    <label>Akun Email Operator</label>
+    <input id="email"
+      type="email"
+      placeholder="Email operator">
+
+    <label>Merk / Operator Kartu</label>
+    <select id="merk">
+      <option value="">Pilih operator</option>
+      <option>IM3</option>
+      <option>TELKOMSEL</option>
+      <option>XL</option>
+      <option>AXIS</option>
+      <option>SMARTFREN</option>
+      <option>TRI</option>
+    </select>
+  </div>
+
+  <div class="card">
+    <h3>Scanner Barcode</h3>
+
+    <div id="reader"></div>
+
+    <button class="primary" id="startBtn"
+      onclick="startScanner()">
+      MULAI SCAN
+    </button>
+
+    <button class="secondary" id="stopBtn"
+      onclick="stopScanner()" disabled>
+      HENTIKAN KAMERA
+    </button>
+
+    <label>Input ICCID Manual</label>
+    <input id="manual" inputmode="numeric"
+      placeholder="Masukkan ICCID">
+
+    <button class="secondary" onclick="addManual()">
+      TAMBAHKAN ICCID
+    </button>
+  </div>
+
+  <div class="card">
+    <h3>Hasil Pemindaian</h3>
+
+    <div class="stats">
+      <div>
+        <div class="number" id="total">0</div>
+        <div class="small">Total Scan</div>
+      </div>
+
+      <div>
+        <div class="number" id="valid">0</div>
+        <div class="small">ICCID Valid</div>
+      </div>
+
+      <div>
+        <div class="number" id="duplicate">0</div>
+        <div class="small">Duplikat Lokal</div>
+      </div>
+    </div>
+
+    <div id="message"></div>
+    <div id="scanList"></div>
+  </div>
+
+  <div class="card">
+    <button class="save" id="saveBtn"
+      onclick="saveAll()">
+      SIMPAN SELURUH BATCH
+    </button>
+  </div>
+
+</div>
+
+<!-- Pengiriman ke Apps Script melalui iframe -->
+<iframe name="responseFrame" id="responseFrame"
+  style="display:none"></iframe>
+
+<form id="submitForm" method="POST"
+  target="responseFrame"
+  action="https://script.google.com/macros/s/AKfycbwCbvRvAwUHNolMV1DbReiPbbs9xfJOfJ9GHpZ0li38PHo-8XIKGLJJyLDL8JxczVGtCw/exec"
+  style="display:none">
+
+  <input type="hidden" name="payload" id="payloadField">
+</form>
+
+<script>
+  let scanner = null;
+  let scanning = false;
+  let saving = false;
+
+  let cards = [];
+  let seen = new Set();
+
+  let totalScan = 0;
+  let duplicateCount = 0;
+  let lastScannedCode = '';
+  let lastScannedAt = 0;
+
+  function showMessage(message, type) {
+    const el = document.getElementById('message');
+    el.textContent = message;
+    el.className = type || '';
+  }
+
+  function normalize(value) {
+    return String(value || '')
+      .replace(/[\s-]/g, '')
+      .trim();
+  }
+
+  function isValid(value) {
+    return /^\d+$/.test(value) &&
+      value.length >= 15 &&
+      value.length <= 22;
+  }
+
+  function addCard(raw) {
+    const code = normalize(raw);
+    const now = Date.now();
+
+    // Hindari satu barcode terbaca berulang dalam waktu singkat.
+    if (code === lastScannedCode &&
+        now - lastScannedAt < 1500) {
+      return;
+    }
+
+    lastScannedCode = code;
+    lastScannedAt = now;
+
+    totalScan++;
+
+    if (!isValid(code)) {
+      showMessage('ICCID tidak valid: ' + code, 'error');
+      updateStats();
+      return;
+    }
+
+    if (seen.has(code)) {
+      duplicateCount++;
+      showMessage('ICCID duplikat dalam antrean: ' + code, 'error');
+      updateStats();
+      return;
+    }
+
+    seen.add(code);
+    cards.push(code);
+
+    const item = document.createElement('div');
+    item.className = 'item';
+    item.textContent = cards.length + '. ' + code;
+
+    document.getElementById('scanList').prepend(item);
+
+    showMessage('Berhasil ditambahkan: ' + code, 'success');
+    updateStats();
+  }
+
+  function updateStats() {
+    document.getElementById('total').textContent = totalScan;
+    document.getElementById('valid').textContent = cards.length;
+    document.getElementById('duplicate').textContent = duplicateCount;
+  }
+
+  function addManual() {
+    const input = document.getElementById('manual');
+
+    if (!input.value.trim()) return;
+
+    addCard(input.value);
+    input.value = '';
+    input.focus();
+  }
+
+  // Scanner kamera belakang.
+  async function startScanner() {
+    if (scanning || saving) return;
+
+    try {
+      if (typeof Html5Qrcode === 'undefined') {
+        throw new Error('Library scanner gagal dimuat.');
+      }
+
+      if (!scanner) {
+        scanner = new Html5Qrcode('reader');
+      }
+
+      showMessage('Meminta akses kamera...', 'info');
+
+      await scanner.start(
+        { facingMode: 'environment' },
+        {
+          fps: 12,
+          qrbox: { width: 280, height: 120 }
+        },
+        decodedText => addCard(decodedText),
+        () => {}
+      );
+
+      scanning = true;
+
+      document.getElementById('startBtn').disabled = true;
+      document.getElementById('stopBtn').disabled = false;
+
+      showMessage('Kamera aktif. Arahkan barcode ke kamera.', 'success');
+
+    } catch (error) {
+      scanning = false;
+
+      showMessage(
+        'Gagal membuka kamera: ' +
+        (error.message || error),
+        'error'
+      );
+    }
+  }
+
+  async function stopScanner() {
+    if (!scanner || !scanning) return;
+
+    try {
+      await scanner.stop();
+      await scanner.clear();
+
+      scanner = null;
+      scanning = false;
+
+      document.getElementById('startBtn').disabled = false;
+      document.getElementById('stopBtn').disabled = true;
+
+      showMessage('Kamera dihentikan.', 'info');
+
+    } catch (error) {
+      showMessage('Gagal menghentikan kamera: ' + error, 'error');
+    }
+  }
+
+  // Menerima jawaban dari Apps Script.
+  window.addEventListener('message', function(event) {
+    const frame = document.getElementById('responseFrame');
+
+    if (event.source !== frame.contentWindow) return;
+
+    const data = event.data;
+
+    if (!data || data.type !== 'SIMCARD_SAVE_RESULT') return;
+
+    saving = false;
+
+    const button = document.getElementById('saveBtn');
+    button.disabled = false;
+    button.textContent = 'SIMPAN SELURUH BATCH';
+
+    const result = data.result;
+
+    if (result && result.success) {
+      showMessage(
+        'BATCH BERHASIL DISIMPAN\n' +
+        'Batch ID: ' + result.batchId + '\n' +
+        'Berhasil disimpan: ' + result.saved + '\n' +
+        'Duplikat riwayat: ' + result.duplicate,
+        'success'
+      );
+
+      cards = [];
+      seen.clear();
+      totalScan = 0;
+      duplicateCount = 0;
+
+      document.getElementById('scanList').innerHTML = '';
+      updateStats();
+
+    } else {
+      showMessage(
+        result && result.message
+          ? result.message
+          : 'Tidak ada konfirmasi penyimpanan dari server.',
+        'error'
+      );
+    }
+  });
+
+  function saveAll() {
+    const kegiatan = document.getElementById('kegiatan').value.trim();
+    const email = document.getElementById('email').value.trim();
+    const merk = document.getElementById('merk').value;
+
+    if (!kegiatan || !email || !merk) {
+      showMessage('Lengkapi jenis kegiatan, email, dan merk kartu.', 'error');
+      return;
+    }
+
+    if (cards.length === 0) {
+      showMessage('Belum ada ICCID valid yang dipindai.', 'error');
+      return;
+    }
+
+    if (saving) return;
+
+    if (!confirm('Simpan ' + cards.length + ' ICCID sebagai satu batch?')) {
+      return;
+    }
+
+    const payload = {
+      jenisKegiatan: kegiatan,
+      email: email,
+      merkKartu: merk,
+      cards: cards
+    };
+
+    saving = true;
+
+    const button = document.getElementById('saveBtn');
+    button.disabled = true;
+    button.textContent = 'MENGIRIM...';
+
+    document.getElementById('payloadField').value =
+      JSON.stringify(payload);
+
+    showMessage('Mengirim data ke server...', 'info');
+
+    document.getElementById('submitForm').submit();
+
+    // Jika tidak ada balasan, jangan menganggap penyimpanan gagal
+    // atau mengirim ulang otomatis karena data mungkin sudah tersimpan.
+    setTimeout(function() {
+      if (saving) {
+        saving = false;
+        button.disabled = false;
+        button.textContent = 'SIMPAN SELURUH BATCH';
+
+        showMessage(
+          'Belum menerima konfirmasi server. Periksa Google Sheets sebelum mencoba menyimpan ulang.',
+          'error'
+        );
+      }
+    }, 30000);
+  }
+</script>
+
+</body>
+</html>
