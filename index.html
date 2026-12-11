@@ -6,6 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SIMCARD MANAGEMENT</title>
 
+<!-- Library pembaca barcode dan OCR -->
+<script src="https://unpkg.com/@zxing/browser@0.1.5/umd/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 
 <style>
@@ -19,10 +21,7 @@ body {
   padding: 16px;
 }
 
-.container {
-  max-width: 650px;
-  margin: auto;
-}
+.container { max-width: 650px; margin: auto; }
 
 .card {
   background: white;
@@ -65,14 +64,64 @@ button {
 .success { background: #16834d; color: white; }
 .warning { background: #b45309; color: white; }
 
+.camera-frame {
+  position: relative;
+  width: 100%;
+  margin-top: 12px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #111;
+}
+
 #video {
   width: 100%;
-  display: block;
-  background: #111;
-  border-radius: 8px;
-  margin-top: 12px;
+  height: auto;
   max-height: 520px;
-  object-fit: cover;
+  display: block;
+  object-fit: contain;
+}
+
+.scan-guide {
+  position: absolute;
+  left: 7%;
+  top: 37%;
+  width: 86%;
+  height: 26%;
+  border: 3px solid #ef4444;
+  border-radius: 10px;
+  box-shadow: 0 0 0 9999px rgba(0,0,0,.18);
+  pointer-events: none;
+  transition: border-color .15s, box-shadow .15s;
+}
+
+.scan-guide.telkomsel {
+  top: 22%;
+  height: 26%;
+}
+
+.scan-guide.success {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 9999px rgba(0,0,0,.10), 0 0 18px rgba(34,197,94,.75);
+}
+
+.scan-guide-label {
+  position: absolute;
+  left: 7%;
+  top: calc(37% - 28px);
+  color: #fff;
+  background: #b91c1c;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.scan-guide-label.telkomsel {
+  top: calc(22% - 28px);
+}
+
+.scan-guide-label.success {
+  background: #15803d;
 }
 
 #cameraStatus, #ocrStatus, #message {
@@ -116,18 +165,23 @@ button {
   margin: 0;
 }
 
-.small {
-  color: #667085;
-  font-size: 13px;
-}
-
+.small { color: #667085; font-size: 13px; }
 #saveBtn { margin-top: 0; }
-
-.hidden { display: none; }
+.hidden { display: none !important; }
 
 button:disabled {
   opacity: .55;
   cursor: not-allowed;
+}
+
+.note {
+  padding: 10px;
+  background: #fffaeb;
+  border: 1px solid #fedf89;
+  border-radius: 8px;
+  color: #854d0e;
+  font-size: 13px;
+  line-height: 1.45;
 }
 </style>
 </head>
@@ -137,55 +191,62 @@ button:disabled {
 
   <div class="card">
     <h2>SIMCARD MANAGEMENT</h2>
-    <p class="small">Form kegiatan dan pemindaian nomor SIMCARD</p>
+    <p class="small">Input kegiatan dan pencatatan nomor telepon SIMCARD</p>
 
     <label>Jenis Kegiatan</label>
     <input id="jenisKegiatan" placeholder="Contoh: PENERIMAAN SIMCARD">
 
     <label>Akun Email Operator</label>
-    <input id="email" type="email"
-      value="irfan.priasukmana@gmail.com">
+    <input id="email" type="email" value="irfan.priasukmana@gmail.com">
 
     <label>Merk / Operator Kartu</label>
-    <select id="merk">
+    <select id="merk" onchange="operatorChanged()">
       <option value="">Pilih operator</option>
       <option value="IM3">IM3</option>
       <option value="TELKOMSEL">TELKOMSEL</option>
     </select>
   </div>
 
-
   <div class="card">
-    <h3>Scanner Nomor Telepon (OCR)</h3>
+    <h3 id="scannerTitle">Scanner Nomor Telepon</h3>
 
-    <video id="video" autoplay muted playsinline></video>
+    <div id="operatorInstruction" class="note">
+      Pilih operator kartu terlebih dahulu.
+    </div>
+
+    <div class="camera-frame">
+      <video id="video" autoplay muted playsinline></video>
+      <div id="scanGuide" class="scan-guide"></div>
+      <div id="scanGuideLabel" class="scan-guide-label">
+        ARAHKAN NOMOR KE DALAM KOTAK
+      </div>
+    </div>
 
     <div id="cameraStatus" class="small">
       Kamera belum diaktifkan.
     </div>
 
-    <button class="primary" id="startCamera"
-      onclick="startCamera()">
+    <button class="primary" id="startCamera" onclick="startCamera()">
       AKTIFKAN KAMERA
     </button>
 
-    <button class="secondary" id="stopCamera"
-      onclick="stopCamera()" disabled>
+    <button class="secondary" id="stopCamera" onclick="stopCamera()" disabled>
       HENTIKAN KAMERA
     </button>
 
-    <button class="warning" id="readButton"
-      onclick="readPhone()" disabled>
-      BACA NOMOR TELEPON
+    <button class="warning hidden" id="startBarcode" onclick="startBarcodeScan()" disabled>
+      PEMINDAIAN BARCODE IM3 OTOMATIS
+    </button>
+
+    <button class="warning hidden" id="readOcr" onclick="readPhone()" disabled>
+      PEMINDAIAN OCR TELKOMSEL OTOMATIS
     </button>
 
     <div id="ocrStatus"></div>
 
     <div id="ocrResult" class="result hidden">
-      <label>Hasil pembacaan OCR</label>
-      <input id="detectedPhone" inputmode="numeric"
-        placeholder="Nomor telepon hasil OCR">
-
+      <label>Periksa nomor telepon hasil pembacaan</label>
+      <input id="detectedPhone" inputmode="numeric" placeholder="Nomor telepon">
       <button class="success" onclick="addDetectedPhone()">
         TAMBAHKAN NOMOR
       </button>
@@ -194,14 +255,11 @@ button:disabled {
     <hr style="border:0;border-top:1px solid #eee;margin:20px 0">
 
     <label>Input Nomor Telepon Manual</label>
-    <input id="manualPhone" inputmode="numeric"
-      placeholder="Contoh: 085197677892">
-
+    <input id="manualPhone" inputmode="numeric" placeholder="Contoh: 085197677892">
     <button class="secondary" onclick="addManualPhone()">
       TAMBAHKAN MANUAL
     </button>
   </div>
-
 
   <div class="card">
     <h3>Hasil Pemindaian</h3>
@@ -209,7 +267,7 @@ button:disabled {
     <div class="stats">
       <div>
         <strong id="totalCount">0</strong>
-        <span class="small">Total Scan</span>
+        <span class="small">Total Percobaan</span>
       </div>
 
       <div>
@@ -227,16 +285,13 @@ button:disabled {
     <div id="phoneList"></div>
   </div>
 
-
   <div class="card">
-    <button class="success" id="saveBtn"
-      onclick="saveBatch()">
+    <button class="success" id="saveBtn" onclick="saveBatch()">
       SIMPAN SELURUH BATCH
     </button>
   </div>
 
 </div>
-
 
 <form id="submitForm" method="POST"
   action="https://script.google.com/macros/s/AKfycbwCbvRvAwUHNolMV1DbReiPbbs9xfJOfJ9GHpZ0li38PHo-8XIKGLJJyLDL8JxczVGtCw/exec"
@@ -245,25 +300,33 @@ button:disabled {
   <input type="hidden" name="payload" id="payloadField">
 </form>
 
-<iframe name="hiddenFrame" id="hiddenFrame"
-  style="display:none"></iframe>
-
+<iframe name="hiddenFrame" id="hiddenFrame" style="display:none"></iframe>
 
 <script>
 let cameraStream = null;
-let worker = null;
+let barcodeReader = null;
+let barcodeControls = null;
+let ocrWorker = null;
+
 let cards = [];
 let duplicateCount = 0;
-let invalidCount = 0;
 let totalAttempts = 0;
+
 let saving = false;
 let ocrBusy = false;
 
+let lastBarcodeText = '';
+let lastBarcodeAt = 0;
 
-// =====================================
-// NORMALISASI NOMOR
-// =====================================
+let ocrTimer = null;
+let lastOcrPhone = '';
+let emptyOcrCycles = 0;
 
+let scanStarted = false;
+let guideResetTimer = null;
+
+
+// NORMALISASI NOMOR TELEPON
 function normalizePhone(value) {
   let phone = String(value || '').replace(/\D/g, '');
 
@@ -274,21 +337,165 @@ function normalizePhone(value) {
   return phone;
 }
 
+
+// VALIDASI NOMOR TELEPON INDONESIA
 function validPhone(value) {
   return /^08\d{8,11}$/.test(value);
 }
 
 
-// =====================================
-// KAMERA
-// =====================================
+// MENAMPILKAN PESAN
+function showMessage(message, type) {
+  const el = document.getElementById('message');
 
+  el.textContent = message;
+  el.style.color = type === 'error' ? '#b42318' : '#16834d';
+}
+
+
+// STATUS KOTAK PEMINDAIAN
+function setGuideState(success, labelText) {
+  const guide = document.getElementById('scanGuide');
+  const label = document.getElementById('scanGuideLabel');
+
+  const isTelkomsel =
+    document.getElementById('merk').value === 'TELKOMSEL';
+
+  guide.classList.toggle('telkomsel', isTelkomsel);
+  label.classList.toggle('telkomsel', isTelkomsel);
+
+  guide.classList.toggle('success', !!success);
+  label.classList.toggle('success', !!success);
+
+  label.textContent = labelText ||
+    (success
+      ? 'NOMOR BERHASIL TERBACA'
+      : 'ARAHKAN NOMOR KE DALAM KOTAK');
+
+  if (guideResetTimer) {
+    clearTimeout(guideResetTimer);
+  }
+
+  if (success) {
+    guideResetTimer = setTimeout(() => {
+      guide.classList.remove('success');
+      label.classList.remove('success');
+      label.textContent = 'ARAHKAN NOMOR KE DALAM KOTAK';
+    }, 1100);
+  }
+}
+
+
+// MENGHENTIKAN LOOP OCR
+function stopOcrLoop() {
+  if (ocrTimer) {
+    clearTimeout(ocrTimer);
+  }
+
+  ocrTimer = null;
+  ocrBusy = false;
+  scanStarted = false;
+}
+
+
+// MEMULAI PEMINDAIAN SESUAI OPERATOR
+function startOperatorScan() {
+  const merk = document.getElementById('merk').value;
+
+  if (!cameraStream || !merk) return;
+
+  setGuideState(
+    false,
+    merk === 'IM3'
+      ? 'ARAHKAN BARCODE IM3 KE KOTAK'
+      : 'ARAHKAN NOMOR TELKOMSEL KE KOTAK'
+  );
+
+  if (merk === 'IM3') {
+    startBarcodeScan();
+
+  } else if (merk === 'TELKOMSEL') {
+    scanStarted = true;
+
+    document.getElementById('ocrStatus').textContent =
+      'Pemindaian otomatis aktif. Arahkan nomor telepon ke dalam kotak.';
+
+    runOcrLoop();
+  }
+}
+
+
+// PERUBAHAN OPERATOR
+function operatorChanged() {
+  stopBarcodeScan();
+  stopOcrLoop();
+
+  document.getElementById('ocrResult').classList.add('hidden');
+
+  const merk = document.getElementById('merk').value;
+
+  const barcodeBtn = document.getElementById('startBarcode');
+  const ocrBtn = document.getElementById('readOcr');
+
+  const instruction = document.getElementById('operatorInstruction');
+  const title = document.getElementById('scannerTitle');
+
+  barcodeBtn.classList.toggle('hidden', merk !== 'IM3');
+  ocrBtn.classList.toggle('hidden', merk !== 'TELKOMSEL');
+
+  if (merk === 'IM3') {
+    title.textContent = 'Pembacaan Barcode IM3';
+
+    instruction.textContent =
+      'Arahkan kamera ke barcode panjang pada label IM3. Sistem akan mencari nomor yang diawali 08 dan mengabaikan ICCID.';
+
+  } else if (merk === 'TELKOMSEL') {
+    title.textContent = 'OCR Nomor Telepon Telkomsel';
+
+    instruction.textContent =
+      'Arahkan kamera ke tulisan nomor telepon yang tercetak pada plastik Telkomsel. Pastikan nomor terlihat jelas dan memenuhi area kamera.';
+
+  } else {
+    title.textContent = 'Scanner Nomor Telepon';
+    instruction.textContent =
+      'Pilih operator kartu terlebih dahulu.';
+  }
+
+  const cameraReady = !!cameraStream;
+
+  barcodeBtn.disabled = !cameraReady;
+  ocrBtn.disabled = !cameraReady;
+
+  if (merk === 'IM3') {
+    setGuideState(false, 'ARAHKAN BARCODE IM3 KE KOTAK');
+
+  } else if (merk === 'TELKOMSEL') {
+    setGuideState(false, 'ARAHKAN NOMOR TELKOMSEL KE KOTAK');
+
+  } else {
+    setGuideState(false, 'PILIH OPERATOR TERLEBIH DAHULU');
+  }
+
+  if (cameraReady && merk) {
+    startOperatorScan();
+  }
+}
+
+
+// MENGAKTIFKAN KAMERA
 async function startCamera() {
   try {
-    const video = document.getElementById('video');
+    if (!navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia) {
+
+      throw new Error(
+        'Browser tidak mendukung akses kamera. Gunakan Chrome melalui HTTPS.'
+      );
+    }
 
     cameraStream = await navigator.mediaDevices.getUserMedia({
       audio: false,
+
       video: {
         facingMode: { ideal: 'environment' },
         width: { ideal: 1920 },
@@ -296,15 +503,19 @@ async function startCamera() {
       }
     });
 
+    const video = document.getElementById('video');
+
     video.srcObject = cameraStream;
+
     await video.play();
 
     document.getElementById('cameraStatus').textContent =
-      'Kamera aktif. Arahkan ke tulisan nomor telepon pada kemasan.';
+      'Kamera aktif. Pemindaian otomatis dimulai sesuai operator yang dipilih.';
 
     document.getElementById('startCamera').disabled = true;
     document.getElementById('stopCamera').disabled = false;
-    document.getElementById('readButton').disabled = false;
+
+    operatorChanged();
 
   } catch (error) {
     document.getElementById('cameraStatus').textContent =
@@ -313,102 +524,245 @@ async function startCamera() {
 }
 
 
+// MENGHENTIKAN KAMERA
 function stopCamera() {
+  stopBarcodeScan();
+  stopOcrLoop();
+
   if (cameraStream) {
     cameraStream.getTracks().forEach(track => track.stop());
     cameraStream = null;
   }
 
   document.getElementById('video').srcObject = null;
+
   document.getElementById('startCamera').disabled = false;
   document.getElementById('stopCamera').disabled = true;
-  document.getElementById('readButton').disabled = true;
+
+  document.getElementById('startBarcode').disabled = true;
+  document.getElementById('readOcr').disabled = true;
 
   document.getElementById('cameraStatus').textContent =
     'Kamera dihentikan.';
+
+  setGuideState(false, 'KAMERA NONAKTIF');
 }
 
 
-// =====================================
-// OCR ENGINE
-// =====================================
+// MENGAMBIL NOMOR DARI BARCODE IM3
+function extractPhoneFromBarcode(rawText) {
+  // Barcode IM3 dapat menghasilkan format:
+  // 081431880052|89620100002222833679
+  // Sistem hanya mengambil nomor telepon yang diawali 08.
 
-async function getWorker() {
-  if (worker) return worker;
+  const text = String(rawText || '').replace(/\s/g, '');
+
+  const candidates = text.match(/08\d{8,11}/g) || [];
+
+  const phones = [
+    ...new Set(
+      candidates
+        .map(normalizePhone)
+        .filter(validPhone)
+    )
+  ];
+
+  return phones.length ? phones[0] : '';
+}
+
+
+// MEMULAI PEMINDAIAN BARCODE IM3
+async function startBarcodeScan() {
+  if (!cameraStream) {
+    showMessage('Aktifkan kamera terlebih dahulu.', 'error');
+    return;
+  }
+
+  const status = document.getElementById('ocrStatus');
+  const button = document.getElementById('startBarcode');
+
+  try {
+    if (!window.ZXingBrowser ||
+        !ZXingBrowser.BrowserMultiFormatReader) {
+
+      throw new Error(
+        'Library pembaca barcode belum termuat. Periksa koneksi internet lalu muat ulang halaman.'
+      );
+    }
+
+    stopBarcodeScan();
+
+    barcodeReader =
+      new ZXingBrowser.BrowserMultiFormatReader();
+
+    button.disabled = true;
+    button.textContent = 'MENCARI BARCODE...';
+
+    status.textContent =
+      'Arahkan barcode IM3 ke kamera dan tahan agar fokus.';
+
+    barcodeControls =
+      await barcodeReader.decodeFromVideoElement(
+        document.getElementById('video'),
+
+        result => {
+          if (!result) return;
+
+          const raw = result.getText
+            ? result.getText()
+            : String(result.text || '');
+
+          const now = Date.now();
+
+          // Mencegah barcode yang sama dibaca berulang kali.
+          if (
+            raw === lastBarcodeText &&
+            now - lastBarcodeAt < 5000
+          ) {
+            return;
+          }
+
+          lastBarcodeText = raw;
+          lastBarcodeAt = now;
+
+          const phone = extractPhoneFromBarcode(raw);
+
+          if (!phone) {
+            totalAttempts++;
+
+            status.textContent =
+              'Barcode terbaca, tetapi nomor telepon berawalan 08 tidak ditemukan. Coba arahkan ke barcode label nomor.';
+
+            updateDisplay();
+            return;
+          }
+
+          const added = addPhone(phone);
+
+          if (added) {
+            setGuideState(true, 'BERHASIL: ' + phone);
+
+            status.textContent =
+              'Nomor berhasil dibaca: ' + phone +
+              '. Arahkan kartu berikutnya.';
+
+          } else {
+            status.textContent =
+              'Nomor sudah pernah masuk atau tidak valid. Arahkan ke kartu berikutnya.';
+          }
+        }
+      );
+
+    button.textContent = 'PEMINDAIAN BARCODE AKTIF';
+
+  } catch (error) {
+    status.textContent =
+      'Gagal memulai pembacaan barcode: ' + error.message;
+
+    button.disabled = false;
+    button.textContent = 'MULAI BACA BARCODE IM3';
+  }
+}
+
+
+// MENGHENTIKAN PEMINDAIAN BARCODE
+function stopBarcodeScan() {
+  if (barcodeControls && barcodeControls.stop) {
+    try {
+      barcodeControls.stop();
+    } catch (e) {}
+  }
+
+  barcodeControls = null;
+  barcodeReader = null;
+
+  const button = document.getElementById('startBarcode');
+
+  if (button) {
+    button.disabled = !cameraStream;
+    button.textContent = 'MULAI BACA BARCODE IM3';
+  }
+}
+
+
+// MENYIAPKAN MESIN OCR
+async function getOcrWorker() {
+  if (ocrWorker) return ocrWorker;
 
   document.getElementById('ocrStatus').textContent =
-    'Menyiapkan mesin OCR. Mohon tunggu...';
+    'Menyiapkan mesin OCR pertama kali. Tunggu beberapa saat...';
 
-  worker = await Tesseract.createWorker('eng');
+  ocrWorker = await Tesseract.createWorker('eng');
 
-  await worker.setParameters({
+  await ocrWorker.setParameters({
     tessedit_char_whitelist: '0123456789- ',
     tessedit_pageseg_mode: '6'
   });
 
-  return worker;
+  return ocrWorker;
 }
 
 
-// =====================================
-// BACA NOMOR DARI KAMERA
-// =====================================
-
+// MEMBACA NOMOR TELKOMSEL DENGAN OCR
 async function readPhone() {
-  if (!cameraStream || ocrBusy) return;
+  if (!cameraStream || ocrBusy) return null;
 
   const video = document.getElementById('video');
 
   if (!video.videoWidth || !video.videoHeight) {
-    showMessage('Kamera belum siap.', 'error');
-    return;
+    return null;
   }
 
   ocrBusy = true;
 
-  const button = document.getElementById('readButton');
-  button.disabled = true;
-  button.textContent = 'MEMBACA...';
-
   try {
     const canvas = document.createElement('canvas');
 
-    // Ambil gambar dari area tengah kamera
     const width = video.videoWidth;
     const height = video.videoHeight;
 
-    const cropWidth = Math.floor(width * 0.90);
-    const cropHeight = Math.floor(height * 0.65);
+    // Area pemindaian mengikuti kotak panduan.
+    const cropWidth = Math.floor(width * 0.86);
+    const cropHeight = Math.floor(height * 0.26);
 
-    const sx = Math.floor((width - cropWidth) / 2);
-    const sy = Math.floor((height - cropHeight) / 2);
+    const sx = Math.floor(width * 0.07);
+
+    const sy = Math.floor(
+      height *
+      (
+        document.getElementById('merk').value === 'TELKOMSEL'
+          ? 0.22
+          : 0.37
+      )
+    );
 
     canvas.width = cropWidth * 2;
     canvas.height = cropHeight * 2;
 
     const ctx = canvas.getContext('2d');
 
+    ctx.filter = 'contrast(1.4) grayscale(1)';
+
     ctx.drawImage(
       video,
-      sx, sy,
-      cropWidth, cropHeight,
-      0, 0,
-      canvas.width, canvas.height
+      sx,
+      sy,
+      cropWidth,
+      cropHeight,
+      0,
+      0,
+      canvas.width,
+      canvas.height
     );
 
-    document.getElementById('ocrStatus').textContent =
-      'Sedang membaca tulisan nomor telepon...';
+    const ocr = await getOcrWorker();
 
-    const ocr = await getWorker();
     const result = await ocr.recognize(canvas);
 
     const text = result.data.text || '';
 
-    console.log('OCR TEXT:', text);
-
-    const candidates = text.match(
-      /08(?:[\s-]*\d){8,11}/g
-    ) || [];
+    const candidates =
+      text.match(/08(?:[\s-]*\d){8,11}/g) || [];
 
     const phones = [
       ...new Set(
@@ -418,100 +772,154 @@ async function readPhone() {
       )
     ];
 
-    if (phones.length === 0) {
+    if (!phones.length) {
+      emptyOcrCycles++;
+
+      if (emptyOcrCycles >= 2) {
+        lastOcrPhone = '';
+
+        setGuideState(
+          false,
+          'BELUM TERBACA - ARAHKAN ULANG'
+        );
+
+        document.getElementById('ocrStatus').textContent =
+          'Belum terbaca, arahkan ulang nomor ke dalam kotak.';
+      }
+
+      return null;
+    }
+
+    emptyOcrCycles = 0;
+
+    const phone = phones[0];
+
+    if (phone === lastOcrPhone) {
+      return phone;
+    }
+
+    lastOcrPhone = phone;
+
+    const added = addPhone(phone);
+
+    if (added) {
+      setGuideState(true, 'BERHASIL: ' + phone);
+
       document.getElementById('ocrStatus').textContent =
-        'Nomor belum terbaca. Dekatkan kamera, fokuskan tulisan, lalu coba lagi.';
-
-      document.getElementById('ocrResult').classList.add('hidden');
-
-    } else if (phones.length === 1) {
-      document.getElementById('detectedPhone').value = phones[0];
-      document.getElementById('ocrResult').classList.remove('hidden');
-
-      document.getElementById('ocrStatus').textContent =
-        'Nomor berhasil dibaca. Periksa sebelum menambahkan.';
+        'Nomor berhasil dibaca: ' + phone +
+        '. Arahkan kartu berikutnya.';
 
     } else {
-      document.getElementById('detectedPhone').value = phones[0];
-      document.getElementById('ocrResult').classList.remove('hidden');
+      setGuideState(false, 'NOMOR SUDAH ADA');
 
       document.getElementById('ocrStatus').textContent =
-        'Ditemukan beberapa nomor: ' + phones.join(', ') +
-        '. Periksa nomor yang benar sebelum menambahkan.';
+        'Nomor ' + phone +
+        ' sudah ada dalam daftar. Arahkan kartu berikutnya.';
     }
+
+    return phone;
 
   } catch (error) {
     document.getElementById('ocrStatus').textContent =
       'OCR gagal: ' + error.message;
 
+    return null;
+
   } finally {
     ocrBusy = false;
-    button.disabled = !cameraStream;
-    button.textContent = 'BACA NOMOR TELEPON';
   }
 }
 
 
-// =====================================
-// TAMBAH NOMOR
-// =====================================
+// LOOP PEMINDAIAN OTOMATIS TELKOMSEL
+async function runOcrLoop() {
+  if (
+    !cameraStream ||
+    !scanStarted ||
+    document.getElementById('merk').value !== 'TELKOMSEL'
+  ) {
+    return;
+  }
 
+  await readPhone();
+
+  if (cameraStream && scanStarted) {
+    ocrTimer = setTimeout(runOcrLoop, 850);
+  }
+}
+
+
+// MENAMBAHKAN NOMOR DARI HASIL OCR MANUAL
 function addDetectedPhone() {
-  addPhone(document.getElementById('detectedPhone').value);
+  addPhone(
+    document.getElementById('detectedPhone').value
+  );
 
   document.getElementById('detectedPhone').value = '';
+
   document.getElementById('ocrResult').classList.add('hidden');
 }
 
 
+// INPUT NOMOR MANUAL
 function addManualPhone() {
   const input = document.getElementById('manualPhone');
 
   addPhone(input.value);
+
   input.value = '';
 }
 
 
+// MENAMBAHKAN NOMOR KE DAFTAR
 function addPhone(value) {
   totalAttempts++;
 
   const phone = normalizePhone(value);
 
   if (!validPhone(phone)) {
-    invalidCount++;
-    showMessage('Nomor telepon tidak valid: ' + phone, 'error');
+    showMessage(
+      'Nomor telepon tidak valid: ' + phone,
+      'error'
+    );
+
     updateDisplay();
-    return;
+    return false;
   }
 
   if (cards.includes(phone)) {
     duplicateCount++;
-    showMessage('Nomor sudah ada dalam daftar: ' + phone, 'error');
+
+    showMessage(
+      'Nomor sudah ada dalam daftar: ' + phone,
+      'error'
+    );
+
     updateDisplay();
-    return;
+    return false;
   }
 
   cards.push(phone);
 
-  showMessage('Nomor berhasil ditambahkan: ' + phone, 'success');
+  showMessage(
+    'Nomor berhasil ditambahkan: ' + phone,
+    'success'
+  );
+
   updateDisplay();
+
+  return true;
 }
 
 
-// =====================================
-// HAPUS NOMOR DARI DAFTAR
-// =====================================
-
+// MENGHAPUS NOMOR DARI DAFTAR
 function removePhone(index) {
   cards.splice(index, 1);
   updateDisplay();
 }
 
 
-// =====================================
-// TAMPILKAN HASIL
-// =====================================
-
+// MEMPERBARUI TAMPILAN DAFTAR
 function updateDisplay() {
   document.getElementById('totalCount').textContent =
     totalAttempts;
@@ -528,14 +936,19 @@ function updateDisplay() {
 
   cards.forEach((phone, index) => {
     const item = document.createElement('div');
+
     item.className = 'item';
 
     const number = document.createElement('span');
-    number.textContent = (index + 1) + '. ' + phone;
+
+    number.textContent =
+      (index + 1) + '. ' + phone;
 
     const remove = document.createElement('button');
+
     remove.className = 'secondary';
     remove.textContent = 'Hapus';
+
     remove.onclick = () => removePhone(index);
 
     item.appendChild(number);
@@ -546,19 +959,7 @@ function updateDisplay() {
 }
 
 
-function showMessage(message, type) {
-  const element = document.getElementById('message');
-
-  element.textContent = message;
-  element.style.color =
-    type === 'error' ? '#b42318' : '#16834d';
-}
-
-
-// =====================================
-// SIMPAN SELURUH BATCH
-// =====================================
-
+// MENYIMPAN SELURUH BATCH KE GOOGLE SHEETS
 function saveBatch() {
   if (saving) return;
 
@@ -576,6 +977,7 @@ function saveBatch() {
       'Lengkapi jenis kegiatan, email, dan merk kartu.',
       'error'
     );
+
     return;
   }
 
@@ -584,13 +986,18 @@ function saveBatch() {
       'Belum ada nomor telepon yang ditambahkan.',
       'error'
     );
+
     return;
   }
 
-  if (!confirm(
-    'Simpan ' + cards.length +
-    ' nomor telepon sebagai satu batch?'
-  )) return;
+  if (
+    !confirm(
+      'Simpan ' + cards.length +
+      ' nomor telepon sebagai satu batch?'
+    )
+  ) {
+    return;
+  }
 
   const payload = {
     jenisKegiatan: kegiatan,
@@ -602,6 +1009,7 @@ function saveBatch() {
   saving = true;
 
   const button = document.getElementById('saveBtn');
+
   button.disabled = true;
   button.textContent = 'MENGIRIM...';
 
@@ -617,40 +1025,34 @@ function saveBatch() {
 }
 
 
-// =====================================
-// TERIMA KONFIRMASI DARI SERVER
-// =====================================
-
+// MENERIMA HASIL PENYIMPANAN DARI GOOGLE APPS SCRIPT
 window.addEventListener('message', function(event) {
   if (
     !event.data ||
     event.data.type !== 'SIMCARD_SAVE_RESULT'
-  ) return;
+  ) {
+    return;
+  }
 
   const result = event.data.result || {};
 
   saving = false;
 
   const button = document.getElementById('saveBtn');
+
   button.disabled = false;
   button.textContent = 'SIMPAN SELURUH BATCH';
 
   if (result.success) {
     showMessage(
-      'Berhasil disimpan. Batch: ' +
-      result.batchId +
-      ' | Tersimpan: ' +
-      result.saved +
-      ' | Duplikat: ' +
-      result.duplicate +
-      ' | Tidak valid: ' +
-      (result.invalid || 0),
+      'Berhasil disimpan. Batch: ' + result.batchId +
+      ' | Tersimpan: ' + result.saved +
+      ' | Duplikat: ' + result.duplicate,
       'success'
     );
 
     cards = [];
     duplicateCount = 0;
-    invalidCount = 0;
     totalAttempts = 0;
 
     updateDisplay();
@@ -662,6 +1064,10 @@ window.addEventListener('message', function(event) {
     );
   }
 });
+
+
+// KONDISI AWAL HALAMAN
+operatorChanged();
 
 </script>
 </body>
