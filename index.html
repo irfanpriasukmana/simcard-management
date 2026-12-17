@@ -459,7 +459,7 @@ function operatorChanged() {
   } else if (merk === 'TELKOMSEL') {
     title.textContent = 'OCR Nomor Telepon Telkomsel';
     instruction.textContent =
-      'Arahkan tulisan nomor telepon yang tercetak pada plastik Telkomsel ke kotak kamera.';
+      'Arahkan tulisan nomor telepon yang tercetak pada plastik Telkomsel ke kotak kamera. Sistem hanya menerima pola 4-4-4 dengan dua tanda hubung, contoh 0851-9767-7890.';
     setGuideState(false, 'ARAHKAN NOMOR TELKOMSEL KE KOTAK');
 
   } else {
@@ -669,8 +669,7 @@ async function readPhone() {
     const height = video.videoHeight;
     const canvas = document.createElement('canvas');
 
-    // Membaca seluruh frame kamera agar posisi nomor
-    // tidak terlewat akibat pemotongan area yang terlalu sempit.
+    // Membaca seluruh frame kamera.
     canvas.width = width * 2;
     canvas.height = height * 2;
 
@@ -687,12 +686,34 @@ async function readPhone() {
     const result = await ocr.recognize(canvas);
     const text = result.data.text || '';
 
-    // Mencari nomor telepon berawalan 08.
-    const candidates =
-      text.match(/08[\s-]*(?:\d[\s-]*){8,11}/g) || [];
+    // =====================================
+    // EKSTRAKSI KHUSUS NOMOR TELKOMSEL
+    // =====================================
+    // Format wajib:
+    // 0851-9767-7890
+    //
+    // Harus memiliki:
+    // - Awalan 08
+    // - Dua digit berikutnya
+    // - Tanda hubung pertama
+    // - Empat digit berikutnya
+    // - Tanda hubung kedua
+    // - Empat digit terakhir
+    //
+    // ICCID dan nomor seri tanpa pola ini diabaikan.
 
+    const telkomselPattern =
+      /(?<!\d)08[ \t]*\d[ \t]*\d[ \t]*[-‐‑‒–—][ \t]*\d[ \t]*\d[ \t]*\d[ \t]*\d[ \t]*[-‐‑‒–—][ \t]*\d[ \t]*\d[ \t]*\d[ \t]*\d(?!\d)/g;
+
+    const candidates = text.match(telkomselPattern) || [];
+
+    // Hilangkan tanda hubung setelah pola berhasil ditemukan.
     const phones = [
-      ...new Set(candidates.map(normalizePhone).filter(validPhone))
+      ...new Set(
+        candidates
+          .map(normalizePhone)
+          .filter(phone => /^08\d{10}$/.test(phone))
+      )
     ];
 
     if (!phones.length) {
@@ -703,7 +724,7 @@ async function readPhone() {
       const debugText = text.trim().replace(/\s+/g, ' ');
 
       document.getElementById('ocrStatus').textContent =
-        'Nomor belum ditemukan. Teks yang dikenali OCR: ' +
+        'Nomor TELKOMSEL belum ditemukan. Pastikan format 4-4-4 dan dua tanda hubung terlihat. Contoh: 0851-9767-7890. Teks OCR: ' +
         (debugText || '(belum ada teks yang dikenali)');
 
       if (emptyOcrCycles >= 3) {
